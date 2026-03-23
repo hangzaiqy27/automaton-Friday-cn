@@ -1,0 +1,144 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>automaton-cn 控制台</title>
+  <style>
+    body { font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; margin: 16px; }
+    h1 { margin: 0 0 12px; }
+    .row { display: flex; gap: 12px; flex-wrap: wrap; }
+    .card { border: 1px solid #ddd; border-radius: 10px; padding: 12px; min-width: 320px; flex: 1; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border-bottom: 1px solid #eee; padding: 6px 8px; text-align: left; vertical-align: top; }
+    button { padding: 6px 10px; }
+    code { background: #f6f6f6; padding: 2px 4px; border-radius: 4px; }
+    .muted { color: #666; }
+    pre { white-space: pre-wrap; word-break: break-word; }
+  </style>
+</head>
+<body>
+  <h1>automaton-cn 控制台</h1>
+  <div class="muted">本页面仅用于本机审批/看日志（无鉴权，默认仅建议本地访问）。</div>
+<div class="muted" style="margin-top:6px;">今日预算：<b id="budget">加载中…</b></div>
+
+  <div style="margin-top: 10px;">
+    <button id="tab-pending" onclick="setTab('PENDING')">待审批</button>
+    <button id="tab-approved" onclick="setTab('APPROVED')">已批准</button>
+    <button id="tab-rejected" onclick="setTab('REJECTED')">已拒绝</button>
+    <span class="muted" style="margin-left:10px;">当前视图：<b id="tab-name">PENDING</b></span>
+  </div>
+
+  <div class="row" style="margin-top: 12px;">
+    <div class="card">
+      <h2>审批列表</h2>
+      <div id="approvals">加载中…</div>
+    </div>
+    <div class="card">
+      <h2>审计日志</h2>
+      <div id="audit">加载中…</div>
+    </div>
+  </div>
+
+<script>
+const fmt = (ts) => new Date(ts).toLocaleString();
+
+let TAB = 'PENDING';
+
+function setTab(t) {
+  TAB = t;
+  document.getElementById('tab-name').innerText = t;
+  refresh();
+}
+
+async function loadApprovals() {
+  const r = await fetch(`/api/approvals?status=${TAB}&limit=50`);
+  const j = await r.json();
+  const items = j.approvals || [];
+  if (!items.length) { document.getElementById('approvals').innerHTML = `<div class="muted">暂无 ${TAB}</div>`; return; }
+
+  const rows = items.map(a => `
+    <tr>
+      <td><code>${a.id}</code><div class="muted">${fmt(a.tsCreated)}</div></td>
+      <td>
+        <div><b>${escapeHtml(a.title)}</b></div>
+        <div class="muted">${escapeHtml(a.actionType)} · ¥${(a.costCny/100).toFixed(2)}</div>
+        <details><summary>request</summary><pre>${escapeHtml(JSON.stringify(a.request, null, 2))}</pre></details>
+      </td>
+      <td>
+        ${TAB === 'PENDING' ? `<button onclick="decide('${a.id}', true)">批准</button>
+        <button onclick="decide('${a.id}', false)">拒绝</button>` : '<span class="muted">-</span>'}
+      </td>
+    </tr>
+  `).join('');
+
+  document.getElementById('approvals').innerHTML = `
+    <table>
+      <thead><tr><th>ID</th><th>内容</th><th>操作</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+  `;
+}
+
+async function loadAudit() {
+  const r = await fetch('/api/audit?limit=120');
+  const j = await r.json();
+  const items = j.events || [];
+  const rows = items.map(e => `
+    <tr>
+      <td>${fmt(e.ts)}<div class="muted">${escapeHtml(e.level)} · ${escapeHtml(e.actor)}</div></td>
+      <td><b>${escapeHtml(e.type)}</b><div>${escapeHtml(e.message)}</div>
+        ${e.payload ? `<details><summary>payload</summary><pre>${escapeHtml(JSON.stringify(e.payload, null, 2))}</pre></details>` : ''}
+      </td>
+    </tr>
+  `).join('');
+
+  document.getElementById('audit').innerHTML = `
+    <table>
+      <thead><tr><th>时间</th><th>事件</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+  `;
+}
+
+async function decide(id, approve) {
+  const note = prompt('备注（可空）', '') || '';
+  await fetch(`/api/approvals/${id}/decide`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ approve, note })
+  });
+  await refresh();
+}
+
+function escapeHtml(s) {
+  return String(s)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
+
+async function loadBudget(){
+  try {
+    const r = await fetch('/api/budget/today');
+    const j = await r.json();
+    const b = j.budget;
+    if (!b) throw new Error('no budget');
+    const spent = (Number(b.spentCny || 0) / 100).toFixed(2);
+    const soft = (Number(b.softCny || 0) / 100).toFixed(2);
+    const hard = (Number(b.hardCny || 0) / 100).toFixed(2);
+    document.getElementById('budget').innerText = `¥${spent} / ¥${soft}（软） · ¥${hard}（硬）`;
+  } catch (e) {
+    document.getElementById('budget').innerText = '加载失败';
+  }
+}
+
+async function refresh(){
+  await Promise.all([loadApprovals(), loadAudit(), loadBudget()]);
+}
+
+refresh();
+setInterval(refresh, 2500);
+</script>
+</body>
+</html>
